@@ -19,8 +19,8 @@ def load_data():
         ],
         filters=[
             [
-                # ('DonatieDateTime', '>', pd.to_datetime('2007-01-01')),
-                ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
+                ('DonatieDateTime', '>', pd.to_datetime('2007-01-01')),
+                # ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
                 ("Donatiesoortcode", "==", "N"),
                 # ('Donatiecentrumcode', 'not in', ['AD190', 'AD191', 'AD194']),
             ]
