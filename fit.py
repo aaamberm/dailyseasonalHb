@@ -27,7 +27,7 @@ def sin_func(x, period=24):
 
 class TimeFeaturesExtractor(BaseEstimator, TransformerMixin):
     """extract features from datetime in pandas dataframe"""
-    def __init__(self, key='DonatieDateTime', features_to_extract=['hour']):
+    def __init__(self, key, features_to_extract=['hour']):
         """
 
         Args:
@@ -126,7 +126,7 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
         else:
             return self.lr.predict(X)
 
-def create_pipe(time_features, periods, date_label='DonatieDateTime', covariate_labels=None, scale_covariates=True, bootstraps=0):
+def create_pipe(time_features, periods, date_label, covariate_labels=None, scale_covariates=True, bootstraps=0):
     if covariate_labels is None:
         covariate_labels = []
     trig_features = time_features.copy()
@@ -145,7 +145,9 @@ def create_pipe(time_features, periods, date_label='DonatieDateTime', covariate_
     ])
     return pipe
 
-def create_X_y(df, date_label='DonatieDateTime', covariate_labels=[]):
+def create_X_y(df, date_label, covariate_labels=None):
+    if covariate_labels is None:
+        covariate_labels = []
     X_labels = [date_label] + covariate_labels
     X = df[X_labels]
     try:
@@ -154,11 +156,11 @@ def create_X_y(df, date_label='DonatieDateTime', covariate_labels=[]):
         y = None
     return X, y
 
-def fit(pipe, df, date_label='DonatieDateTime', covariate_labels=[]):
+def fit(pipe, df, date_label, covariate_labels=None):
     X, y = create_X_y(df, date_label=date_label, covariate_labels=covariate_labels)
     pipe.fit(X, y)
     
-def predict(pipe, df, date_label='DonatieDateTime', covariate_labels=[]):
+def predict(pipe, df, date_label, covariate_labels=None):
     X, _ = create_X_y(df, date_label=date_label, covariate_labels=covariate_labels)
     return pipe.predict(X)
 
@@ -223,19 +225,47 @@ def get_amplitude_phase(k1, k2, period):
     phase = np.arctan2(k2, k1)*period/(2*np.pi)
     return ampl, phase
 
-#if __name__ == '__main__':
+# if __name__ == '__main__':
    
     #Usage:
     
-    # df = load_data() 
-    # select only males or females
-    # df['DonatieDateTime'] = pd.to_datetime(df['Datum+Tijd])
+    # df = pd.read_parquet(
+    #     "/mnt/c/Users/potha01m/data/processed_data/selected_columns_all_data.parquet",
+    #     columns=[
+    #         "KeyID",
+    #         "Hb",
+    #         "DonatieDateTime",
+    #         "Donatiecentrumcode",
+    #         "Geboortedatum",
+    #         "Geslacht",
+    #         "Donatiesoortcode",
+    #         # "Donatie_Tijd_Start",
+    #         # "Donatie_Tijd_Eind",
+    #         # "RegistratieTijd",
+    #     ],
+    #     filters=[
+    #         [
+    #             ('DonatieDateTime', '>', pd.to_datetime('2007-01-01')),
+    #             # ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
+    #             ("Donatiesoortcode", "==", "N"),
+    #             # ('Donatiecentrumcode', 'not in', ['AD190', 'AD191', 'AD194']),
+    #         ]
+    #     ],
+    # )
+    # df["Hb"] = df["Hb"].mask((df["Hb"] < 4) | (df["Hb"] > 13))
+    # df["hour_since_midnight"] = (
+    #     df["DonatieDateTime"] - df["DonatieDateTime"].dt.normalize()
+    # ) / pd.Timedelta("1 hour")
+    # df = df.query("~Hb.isna()")
+    # # df.drop('DonatieDateTime', axis=1, inplace=True)
+    # df = df.query("hour_since_midnight > 8 & hour_since_midnight < 21 & Geslacht == 'F'").sample(10000)
      
     # nboot =  0 # number of bootstraps
     # period = 24
-    #Can also add more time features like year, weekday
-    # pipe = create_pipe(['hour'], [period], bootstraps=nboot)
-    # fit(pipe, df)
+    # # Can also add more time features like year, weekday
+    # df['starttime'] = df['DonatieDateTime']
+    # pipe = create_pipe(['hour'], [period], date_label='starttime', bootstraps=nboot)
+    # fit(pipe, df, date_label='starttime')
     
     #plot and inspect, work in progress
     # plot_predict_hour(df, pipe)
