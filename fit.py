@@ -223,7 +223,7 @@ def get_amplitude_phase(k1, k2, period):
     phase = np.arctan2(k2, k1)*period/(2*np.pi)
     return ampl, phase
 
-if __name__ == '__main__':
+#if __name__ == '__main__':
    
     #Usage:
     
