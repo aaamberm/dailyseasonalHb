@@ -145,23 +145,23 @@ def create_pipe(time_features, periods, date_label, covariate_labels=None, scale
     ])
     return pipe
 
-def create_X_y(df, date_label, covariate_labels=None):
+def create_X_y(df, date_label, ylabel, covariate_labels=None):
     if covariate_labels is None:
         covariate_labels = []
     X_labels = [date_label] + covariate_labels
     X = df[X_labels]
     try:
-        y = df['Hb']
+        y = df[ylabel]
     except KeyError:
         y = None
     return X, y
 
-def fit(pipe, df, date_label, covariate_labels=None):
-    X, y = create_X_y(df, date_label=date_label, covariate_labels=covariate_labels)
+def fit(pipe, df, date_label, ylabel, covariate_labels=None):
+    X, y = create_X_y(df, date_label=date_label, ylabel=ylabel, covariate_labels=covariate_labels)
     pipe.fit(X, y)
     
 def predict(pipe, df, date_label, covariate_labels=None):
-    X, _ = create_X_y(df, date_label=date_label, covariate_labels=covariate_labels)
+    X, _ = create_X_y(df, date_label=date_label, ylabel='pass', covariate_labels=covariate_labels)
     return pipe.predict(X)
 
 def get_coefs(pipe):
