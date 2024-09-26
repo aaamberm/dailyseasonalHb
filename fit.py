@@ -126,7 +126,9 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
         else:
             return self.lr.predict(X)
 
-def create_pipe(time_features, periods, covariate_labels=[], scale_covariates=True, bootstraps=0):
+def create_pipe(time_features, periods, date_label='DonatieDateTime', covariate_labels=None, scale_covariates=True, bootstraps=0):
+    if covariate_labels is None:
+        covariate_labels = []
     trig_features = time_features.copy()
     if 'year' in trig_features:
         trig_features.remove('year')
@@ -136,7 +138,7 @@ def create_pipe(time_features, periods, covariate_labels=[], scale_covariates=Tr
     else:
         scaler = FunctionTransformer(lambda x: x)
     pipe = Pipeline([
-        ('time_feats', TimeFeaturesExtractor(features_to_extract=time_features)),
+        ('time_feats', TimeFeaturesExtractor(key=date_label, features_to_extract=time_features)),
         ('trig_feats', TrigTimeFeatureExtractor(trig_features, periods)),
         ('ct', ColumnTransformer([('scaler', scaler, covariate_labels)], remainder='passthrough', force_int_remainder_cols=False, verbose_feature_names_out=False)),
         ('lr', BootstrapLinearRegression(nboot=bootstraps))
@@ -221,7 +223,7 @@ def get_amplitude_phase(k1, k2, period):
     phase = np.arctan2(k2, k1)*period/(2*np.pi)
     return ampl, phase
 
-if __name__ == '__main__':
+# if __name__ == '__main__':
    
     #Usage:
     
