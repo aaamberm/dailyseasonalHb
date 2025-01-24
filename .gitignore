@@ -1,5 +1,5 @@
-dailyseasonalHb/
-test/
+dailyseasonalHb
+test
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
