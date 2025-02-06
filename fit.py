@@ -30,7 +30,7 @@ def sin_func(x, period=24):
 class TimeFeaturesExtractor(BaseEstimator, TransformerMixin):
     """extract features from datetime in pandas dataframe"""
 
-    def __init__(self, key, features_to_extract=["hour"]):
+    def __init__(self, key="DonatieDateTime", features_to_extract=["hour"]):
         """
 
         Args:
@@ -101,16 +101,25 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
         self.nboot = nboot
         self.lr_list = []
 
-    def fit(self, X, y):
+    def transform(self, X, y=None):
+        return X
+
+    def fit_transform(self, X, y=None):
+        return X
+
+    def fit(self, X, y, sample_weight=None):
         if self.nboot > 0:
-            #TODO: njobs?
             for i in tqdm(range(self.nboot)):
                 lr = LinearRegression()
-                X_, y_ = resample(X, y)
-                lr.fit(X_, y_)
+                if sample_weight is not None:
+                    X_, y_, sw = resample(X, y, sample_weight)
+                else:
+                    sw = sample_weight
+                    X_, y_ = resample(X, y)
+                lr.fit(X_, y_, sample_weight=sw)
                 self.lr_list.append(lr)
 
-        self.lr.fit(X, y)  # on full dataset
+        self.lr.fit(X, y, sample_weight=sample_weight)  # on full dataset
 
     def get_intercept_and_coefs(self):
         if self.nboot > 0:
@@ -134,207 +143,59 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
             return self.lr.predict(X)
 
 
-class TimeFeatureRegressionPipeline(object):
-    """create pipeline for time feature regression"""
-    def __init__(
-        self,
-        time_features,
-        periods,
-        date_label,
-        y_label,
-        covariate_labels=None,
-        scale_covariates=True,
-        bootstraps=0,
-        verbose=True
-    ):
-        """_summary_
-
-        Args:
-            time_features (list): list of time features from pandas https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#time-date-components. e.g. ['hour', 'month']
-            periods (list): corresponding periods e.g. [24, 12]
-            date_label (str): key label for dataframe that contains datetime
-            y_label (str): y label e.g. 'Hb'
-            covariate_labels (list, optional): any covariates labeled in the dataframe that should be considered in fit. Defaults to None.
-            scale_covariates (bool, optional): standardscale the covariates. Defaults to True.
-            bootstraps (int, optional): number of bootstraps to run the fit. Defaults to 0.
-            verbose (bool, optional): print some stuff or not. Defaults to True.
-        """
-        self.time_features = time_features
-        self.periods = periods
-        self.date_label = date_label
-        self.y_label = y_label
-        self.covariate_labels = covariate_labels
-        if self.covariate_labels is None:
-            self.covariate_labels = []
-        self.scale_covariates = scale_covariates  # std scaler
-        self.bootstraps = bootstraps
-        self.X_labels = [self.date_label] + self.covariate_labels
-        self.create_trig_features()
-        self.create_pipe()
-        self.coefs = None
-        self.verbose = True
-        self.pprint = print if self.verbose else lambda *a, **k: None
-
-
-    def create_trig_features(self):
-        self.trig_features = self.time_features.copy()
-        if "year" in self.trig_features:
-            self.trig_features.remove("year")
-            self.covariate_labels += ["year"]
-
-    def create_pipe(self):
-        if self.scale_covariates:
-            scaler = StandardScaler()
-        else:
-            scaler = FunctionTransformer(lambda x: x)
-        self.pipe = Pipeline(
-            [
-                (
-                    "time_feats",
-                    TimeFeaturesExtractor(
-                        key=self.date_label, features_to_extract=self.time_features
-                    ),
-                ),
-                (
-                    "trig_feats",
-                    TrigTimeFeatureExtractor(self.trig_features, self.periods),
-                ),
-                (
-                    "ct",
-                    ColumnTransformer(
-                        [("scaler", scaler, self.covariate_labels)],
-                        remainder="passthrough",
-                        force_int_remainder_cols=False,
-                        verbose_feature_names_out=False,
-                    ),
-                ),
-                ("lr", BootstrapLinearRegression(nboot=self.bootstraps)),
-            ]
+def create_pipe(
+    time_features, periods, covariate_labels=[], scale_covariates=True, bootstraps=0
+):
+    trig_features = []
+    periods_trig = []
+    try:
+        assert len(time_features) == len(periods)
+    except AssertionError as e:
+        print(
+            "Make sure len(features) == len(periods), if 'year' set period entry to None"
         )
+        raise e
 
-    def create_X_y(self, df):
-        X = df[self.X_labels]
-        try:
-            y = df[self.y_label]
-        except KeyError:
-            y = None
-        return X, y
+    for i, key in enumerate(time_features):
+        if key != "year":
+            trig_features.append(key)
+            periods_trig.append(periods[i])
 
-    def fit(self, df):
-        X, y = self.create_X_y(df)
-        self.pprint(f"Fitting {len(y)} data points with trig features = {self.trig_features}. Doing {self.bootstraps} bootstraps of the fit.")
-        self.pipe.fit(X, y)
-        self.coefs = self.get_coefs() #TODO get coefs of non bootstrapped fit
-        self.pprint("...done")
+    assert len(trig_features) == len(periods_trig)
+    if scale_covariates:
+        scaler = StandardScaler()
+    else:
+        scaler = FunctionTransformer(lambda x: x)
 
-    def predict(self, df):
-        X, _ = self.create_X_y(df)
-        return self.pipe.predict(X)
+    scaler.set_output(transform="pandas")
+    ct = ColumnTransformer(
+        [("scaler", scaler, covariate_labels)],
+        remainder="passthrough",
+        force_int_remainder_cols=False,
+        verbose_feature_names_out=False,
+    )
+    ct.set_output(transform="pandas")
+    pipe = Pipeline(
+        [
+            ("time_feats", TimeFeaturesExtractor(features_to_extract=time_features)),
+            ("trig_feats", TrigTimeFeatureExtractor(trig_features, periods_trig)),
+            ("ct", ct),
+            ("lr", BootstrapLinearRegression(nboot=bootstraps)),
+        ]
+    )
+    return pipe
 
-    def get_coefs(self):
-        """Return the fitted coefficients from the bootstrapped fit
 
-        Returns:
-            dict(array): dictionary of arrays
-        """
-        feature_names_out = self.pipe[
-            "ct"
-        ].get_feature_names_out()  # somehow on pipe this does not work
-        intercept, coefs = self.pipe["lr"].get_intercept_and_coefs()
-        if self.bootstraps > 0:
-            coefs = dict(zip(feature_names_out, coefs.T))
-        else:
-            coefs = dict(zip(feature_names_out, coefs))
-        coefs["intercept"] = intercept
-        return coefs
+def create_X_y(df, date_label="DonatieDateTime", covariate_labels=[], ylabel="Hb"):
+    X_labels = [date_label] + covariate_labels
+    X = df[X_labels]
+    try:
+        y = df[ylabel]
+    except KeyError:
+        print(f"Could not find {ylabel} in df setting y=None")
+        y = None
+    return X, y
 
-    def plot_predict_mean(
-        self, df, time_feature, ax=None, data_kwargs=None, pred_kwargs=None
-    ):
-        """plot the prediction averaged over a datetime object. e.g. the hourly average Hb
-
-        Args:
-            df (pd.DataFrame): data
-            time_feature (str): see https://pandas.pydata.org/pandas-docs/stable/user_guide/timeseries.html#time-date-components. e.g.: 'hour'
-            ax (matplotlib.axes, optional): axis to plot on if None create one. Defaults to None.
-            data_kwargs (dict, optional): optional kwargs to plot data points
-            pred_kwargs (dict, optional): optional kwargs to prediction line
-
-        Returns:
-            matplotlib.axes: axis
-        """
-        df[time_feature] = getattr(df[self.date_label].dt, time_feature)
-        pred = self.predict(df)
-        if self.bootstraps > 0:
-            df["pred_mean"] = pred.mean(axis=0)
-            df["pred_var"] = pred.var(axis=0)
-        else:
-            df["pred_mean"] = pred
-            df["pred_var"] = 0
-
-        t, Hb, pred_mean, pred_var = (
-            df.groupby(time_feature)[["Hb", "pred_mean", "pred_var"]]
-            .mean()
-            .reset_index()
-            .values.T
-        )
-        if ax is None:
-            f, ax = plt.subplots(1)
-        if data_kwargs is None:
-            data_kwargs = dict(color="k", marker="o")
-        if pred_kwargs is None:
-            pred_kwargs = dict(color="C0")
-        ax.plot(t, Hb, **data_kwargs)
-        pl = ax.plot(t, pred_mean, **pred_kwargs)
-        ax.fill_between(
-            t,
-            pred_mean - pred_var**0.5,
-            pred_mean + pred_var**0.5,
-            color=pl[0].get_color(),
-            alpha=0.2,
-        )
-        return ax
-
-    def plot_coefs(self, nsigma=2, significant_color="r", non_significant_color="b"):
-        """Plot histogram of coefficients fitted in bootstraps
-
-        Args:
-            nsigma (int, optional): number of sigma that is considered significant. Defaults to 2.
-            significant_color (str, optional): color. Defaults to "r".
-            non_significant_color (str, optional): color. Defaults to "b".
-
-        Raises:
-            RuntimeError: if no bootstraps are done 
-
-        Returns:
-            mpl.axes: axis
-        """
-        if self.bootstraps == 0:
-            raise RuntimeError("No bootstraps so cannot plot coefs")
-        ncoefs = len(self.coefs)
-        f, axes = plt.subplots(
-            int(np.ceil(ncoefs / 4)), 4, figsize=(12, 4 * ncoefs / 4)
-        )
-        axes = axes.flatten()
-        for key, ax in zip(self.coefs.keys(), axes):
-            ax.set_title(key)
-            mean = np.mean(self.coefs[key])
-            std = np.std(self.coefs[key])
-            if np.abs(mean / std) > nsigma:
-                color = significant_color
-            else:
-                color = non_significant_color
-            ax.hist(
-                self.coefs[key],
-                bins=20,
-                density=True,
-                label=f"{mean:.4f}+-{std:.4f}",
-                color=color,
-            )
-            if key != "intercept":
-                ax.axvline(0, ls=":", color="k")
-            ax.legend()
-        return axes
 
 
 def get_amplitude_phase(k1, k2, period):
@@ -344,57 +205,225 @@ def get_amplitude_phase(k1, k2, period):
     ampl = (k1**2 + k2**2) ** 0.5
     phase = np.arctan2(k2, k1) * period / (2 * np.pi)
     return ampl, phase
+    
 
 
-if __name__ == "__main__":
-
-    # Usage:
-
-    df = pd.read_parquet(
-        "/mnt/c/Users/potha01m/data/processed_data/selected_columns_all_data.parquet",
-        columns=[
-            "KeyID",
-            "Hb",
-            "DonatieDateTime",
-            "Donatiecentrumcode",
-            "Geboortedatum",
-            "Geslacht",
-            "Donatiesoortcode",
-            # "Donatie_Tijd_Start",
-            # "Donatie_Tijd_Eind",
-            # "RegistratieTijd",
-        ],
-        filters=[
-            [
-                ("DonatieDateTime", ">", pd.to_datetime("2007-01-01")),
-                # ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
-                ("Donatiesoortcode", "==", "N"),
-                # ('Donatiecentrumcode', 'not in', ['AD190', 'AD191', 'AD194']),
-            ]
-        ],
-    )
-    df["Hb"] = df["Hb"].mask((df["Hb"] < 4) | (df["Hb"] > 13))
-    df["hour_since_midnight"] = (
-        df["DonatieDateTime"] - df["DonatieDateTime"].dt.normalize()
-    ) / pd.Timedelta("1 hour")
-    df = df.query("~Hb.isna()")
-    # df.drop('DonatieDateTime', axis=1, inplace=True)
-    df = df.query(
-        "hour_since_midnight > 8 & hour_since_midnight < 21 & Geslacht == 'F'"
-    )  # .sample(10000)
-    df['Age'] = np.round((df['DonatieDateTime'] - df['Geboortedatum']).dt.days/365.25, 0)
-
-    pipe = TimeFeatureRegressionPipeline(
-        ["hour", "hour", "month", "weekday", "year"],
-        [24, 6, 12, 7], #NOTE: year does NOT get a period
+class BioVarFitter(object):
+    """Object for fitting biological variation of Hb
+    
+    Call signature: BioVarFitter(['hour', 'month'], [24, 12], covariate_labels=['Age'], df)
+    """
+    def __init__(
+        self,
+        time_features,
+        periods,
+        covariate_labels=None,
+        df=None,
         date_label="DonatieDateTime",
-        y_label="Hb",
-        bootstraps=10,
-        covariate_labels=['Age']
-    )
-    pipe.fit(df)
-    # print(pipe.coefs['intercept'])
-    pipe.plot_predict_mean(df, "year")
-    pipe.plot_coefs()
-    plt.show()
+        ylabel="Hb",
+    ):
+        """init object with desired time features to extract and periods and
+        possibly covariates. dataframe is optional, so that you can always
+        later give the data
 
+        Args:
+            time_features (list): list of strings of time features as time/date components
+                from https://pandas.pydata.org/docs/user_guide/timeseries.html#time-date-components
+                e.g. ['hour', 'month', 'year'], if 'year' then period can be set to None and will be ignored
+            periods (list): list of ints of periods that correspond to time_features, should be same size as time_features
+                e.g. [24, 12, None] for above example
+            covariate_labels (list, optional): list of strings of variables to use as covariates, e.g. ['Age']. Defaults to None.
+            df (pandas.DataFrame, optional): pandas dataframe with data, can always set later. Defaults to None.
+            date_label (str, optional): label of DateTime label in df. Defaults to "DonatieDateTime".
+            ylabel (str, optional): label of y value. Defaults to "Hb".
+            
+        """
+        self.time_features = time_features
+        self.periods = periods
+        if covariate_labels is None:
+            self.covariate_labels = []
+        else:
+            self.covariate_labels = covariate_labels
+        self.pipe = create_pipe(
+            self.time_features,
+            self.periods,
+            self.covariate_labels,
+            scale_covariates=True,
+        )
+        self.ylabel = ylabel
+        self.date_label = date_label
+        if df is not None:
+            self.X, self.y = create_X_y(
+                df,
+                self.date_label,
+                covariate_labels=self.covariate_labels,
+                ylabel=self.ylabel,
+            )
+
+    def create_X_y(self, df):
+        return create_X_y(
+            df,
+            date_label=self.date_label,
+            covariate_labels=self.covariate_labels,
+            ylabel=self.ylabel,
+        )
+
+    def get_X_time_feats(self, X=None):
+        if X is None:
+            X = self.X
+        return self.pipe[:1].fit_transform(X)
+
+    def get_X_trig_feats(self, X=None):
+        if X is None:
+            X = self.X
+        return self.pipe[:2].fit_transform(X)
+
+    def get_X_scaled(self, X=None):
+        if X is None:
+            X = self.X
+        return self.pipe[:3].fit_transform(X)
+
+    def fit(self, X=None, y=None, sample_weight=None, bootstraps=0):
+        """Fit pipeline
+
+        Args:
+            X (pandas.DataFrame, optional): dataframe with datetime and covariates, time/trig features will be created in pipeline. Defaults to None.
+            y (pandas.Dataframe or numpy array, optional): predicted value default is "Hb". Defaults to None.
+            sample_weight (numpy array, optional): sample weights to be used in fitting. Defaults to None.
+            bootstraps (int, optional): Number of bootstraps to use in the LinearRegression, 0= no bootstraps. Defaults to 0.
+
+        Returns:
+            fitted skearn pipeline
+        """
+        self.pipe["lr"].nboot = bootstraps
+        if X is not None:
+            self.X = X
+        if y is not None:
+            self.y = y
+        return self.pipe.fit(self.X, self.y, lr__sample_weight=sample_weight)
+
+    def predict(self, X=None):
+        "Predict Sklearn style"
+        if X is None:
+            X = self.X
+        return self.pipe.predict(X)
+
+    def get_coefs(self):
+        """Get coefficients from linearregression, if
+        bootstraps then all bootstrap samples are returned
+
+        Returns:
+            dict
+        """
+        feature_names_out = self.pipe[
+            "ct"
+        ].get_feature_names_out()  # somehow on pipe this does not work
+        intercept, coefs = self.pipe["lr"].get_intercept_and_coefs()
+        if self.pipe["lr"].nboot > 0:
+            coefs = dict(zip(feature_names_out, coefs.T))
+        else:
+            coefs = dict(zip(feature_names_out, coefs))
+        coefs["intercept"] = intercept
+        return coefs
+
+    def compute_mean_binned_prediction_vs_t(self, time_feature, df=None, ylabel=None):
+        """Compute the mean of the predidction as a function of a time feature
+        For example if time_feature='hour' then the mean prediction for every hour
+        is computed.
+        TODO: what if you want half hour bins? or smaller?
+
+        Args:
+            time_feature (string): e.g. 'hour', 'month', should be available in self.time_features
+            df (pandas.DataFrame, optional): specify custom pandas dataframe with datetimes. Defaults to None.
+            ylabel (str, optional): Defaults to "Hb". Defaults to None.
+
+        Returns:
+            numpy array: t, mean(pred), std(pred), mean(y), std(y)
+                Mean in bins of t, if y is not available it is set to None 
+        """
+        assert time_feature in self.time_features
+        
+        if df is not None:
+            X, y = create_X_y(df, ylabel=ylabel)
+        else:
+            X = self.X
+            y = self.y
+
+        df = self.get_X_time_feats(X)
+
+        pred = self.predict()
+
+        if self.pipe["lr"].nboot > 0:
+            pred_mean = pred.mean(axis=0)
+            pred_var = pred.var(axis=0)
+        else:
+            pred_mean = pred
+            pred_var = 0
+        df["pred_mean"] = pred_mean
+        df["pred_var"] = pred_var
+        t, pred_mean, pred_var = (
+            df.groupby(time_feature)[["pred_mean", "pred_var"]]
+            .mean()
+            .reset_index()
+            .values.T
+        )
+        if y is not None:
+            df[self.ylabel] = y
+            _, y_mean = df.groupby(time_feature)[self.ylabel].mean().reset_index().values.T
+            _, y_std = df.groupby(time_feature)[self.ylabel].std().reset_index().values.T
+            _, n = df.groupby(time_feature)[self.ylabel].count().reset_index().values.T
+            y_std = y_std/n**0.5
+        else:
+            y_mean = None
+            y_std = None
+            
+        return t, pred_mean, np.sqrt(pred_var), y_mean, y_std
+        
+
+    def get_amplitude_phase(self, time_feature, period, coefs=None):
+        "Return ampl and phase of time_feature, if bootstraps return all samples"
+        if coefs is None:
+            coefs = self.get_coefs()
+
+        ampl, phase = get_amplitude_phase(
+            coefs[f"cos_{time_feature}_{period}"],
+            coefs[f"sin_{time_feature}_{period}"],
+            period,
+        )
+        return ampl, phase
+
+
+# if __name__ == "__main__":
+
+    # df = pd.read_parquet(
+    #     "/mnt/c/Users/potha01m/data/processed_data/all_volbloed.parquet",
+    #     columns=[
+    #         "KeyID",
+    #         "Hb",
+    #         "DonatieDateTime",
+    #         "Donatiecentrumcode",
+    #         "Geboortedatum",
+    #         "Geslacht",
+    #         "Donatiesoortcode",
+    #         # "Donatie_Tijd_Start",
+    #         # "Donatie_Tijd_Eind",
+    #         # "RegistratieTijd",
+    #     ],
+    #     filters=[
+    #         [
+    #             ("DonatieDateTime", ">", pd.to_datetime("2011-01-01")),
+    #             # ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
+    #             ("Donatiesoortcode", "==", "N"),
+    #             # ('Donatiecentrumcode', 'not in', ['AD190', 'AD191', 'AD194']),
+    #         ]
+    #     ],
+    # )
+    # df["Hb"] = df["Hb"].mask((df["Hb"] < 4) | (df["Hb"] > 13))
+    # df["hour_since_midnight"] = (
+    #     df["DonatieDateTime"] - df["DonatieDateTime"].dt.normalize()
+    # ) / pd.Timedelta("1 hour")
+    # df = df.query("~Hb.isna()")
+    # # df.drop('DonatieDateTime', axis=1, inplace=True)
+    # df = df.query(
+    #     "hour_since_midnight > 8 & hour_since_midnight < 21 & Geslacht == 'F'"
+    # )  # .sample(100000)
