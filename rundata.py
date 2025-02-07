@@ -6,19 +6,23 @@ import pickle
 
 from fit import BioVarFitter 
 
-# Data folder and output base dir
+# Specify outcome variable
+outcome = "logFer"
+
+# Define paths based on outcome
 data_folder = "data"
-output_base = "results/logFer"
+output_base = f"results/{outcome}"
 output_dirs = {
     "models": os.path.join(output_base, "models"),
-    "plots": os.path.join(output_base, "plots")
+    "plots": os.path.join(output_base, "plots"),
+    "coefficients": os.path.join(output_base, "coefficients")
 }
 
-# Does output dir exist
+# Ensure output directories exist
 for path in output_dirs.values():
     os.makedirs(path, exist_ok=True)
 
-# Loop over data files in data folder
+# Loop over data files in the data folder
 for filename in os.listdir(data_folder):
     if filename.endswith(".feather"): 
         file_path = os.path.join(data_folder, filename)
@@ -26,10 +30,16 @@ for filename in os.listdir(data_folder):
 
         # Read data file
         df = pd.read_feather(file_path)
-        df = df.dropna(subset=['logFer'])
+        df = df.dropna(subset=[outcome])  # Ensure no NaNs in the outcome variable
 
         # Fit model
-        bvf = BioVarFitter(['hour_continuous', 'month', 'year'], [24, 12, None], df=df, covariate_labels=['Age'], ylabel='logFer')
+        bvf = BioVarFitter(
+            ['hour_continuous', 'month', 'year'], 
+            [24, 12, None], 
+            df=df, 
+            covariate_labels=['Age'], 
+            ylabel=outcome
+        )
         bvf.fit(bootstraps=1000)
 
         # Remove .feather from filename

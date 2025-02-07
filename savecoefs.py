@@ -8,7 +8,7 @@ import matplotlib.pyplot as plt
 outcome = "logFer" 
 models_dir = f"results/{outcome}/models"
 coefficients_dir = f"results/{outcome}/coefficients"
-plots_dir = f"results/{outcome}/coefficients"
+plots_dir = f"results/{outcome}/plots"
 
 # Ensure output directories exist
 os.makedirs(coefficients_dir, exist_ok=True)
@@ -28,17 +28,25 @@ for model_file in os.listdir(models_dir):
         # Extract coefficients
         coefs = bvf.get_coefs()
         
-        # Convert coefficients to a DataFrame
+        # Convert coefficients to a DataFrame and save as Feather
         coef_df = pd.DataFrame.from_dict(coefs)
-
-        # Save coefficients as Feather
         coef_filename = os.path.splitext(model_file)[0] + ".feather"
         coef_path = os.path.join(coefficients_dir, coef_filename)
         coef_df.to_feather(coef_path)
         print(f"Saved coefficients to {coef_path}")
 
-        # Plot histograms
-        f, axes = plt.subplots(3, 3, figsize=(12, 12))
+        # Extract amplitude and phase
+        amplitude, phase = bvf.get_amplitude_phase('hour_continuous', 24)
+        
+        # Save amplitude and phase as Feather
+        amp_phase_df = pd.DataFrame({'amplitude': amplitude, 'phase': phase})
+        amp_phase_filename = os.path.splitext(model_file)[0] + "_amp_phase.feather"
+        amp_phase_path = os.path.join(coefficients_dir, amp_phase_filename)
+        amp_phase_df.to_feather(amp_phase_path)
+        print(f"Saved amplitude and phase to {amp_phase_path}")
+
+        # Plot histograms for coefficients
+        fig, axes = plt.subplots(3, 3, figsize=(12, 12))
         axes = axes.flatten()
 
         for key, ax in zip(coefs.keys(), axes):
@@ -46,7 +54,7 @@ for model_file in os.listdir(models_dir):
             mean = np.mean(coefs[key])
             std = np.std(coefs[key])
 
-            # Check which parameters are significantly different from zero
+            # Check significance
             color = 'r' if np.abs(mean / std) > nsigma else 'b'
 
             ax.hist(
@@ -62,9 +70,33 @@ for model_file in os.listdir(models_dir):
 
         plt.tight_layout()
 
-        # Save plot
-        plot_filename = os.path.splitext(model_file)[0] + "_coefficients.png"
-        plot_path = os.path.join(plots_dir, plot_filename)
-        plt.savefig(plot_path, dpi=300)
+        # Save coefficient plot
+        coef_plot_filename = os.path.splitext(model_file)[0] + "_coefficients.png"
+        coef_plot_path = os.path.join(plots_dir, coef_plot_filename)
+        plt.savefig(coef_plot_path, dpi=300)
         plt.close()
-        print(f"Saved plot to {plot_path}")
+        print(f"Saved coefficient plot to {coef_plot_path}")
+
+        # --- Separate Plot for Amplitude and Phase ---
+        fig, axes = plt.subplots(1, 2, figsize=(10, 5))
+
+        # Amplitude plot
+        axes[0].set_title("Amplitude (hour)")
+        axes[0].hist(amplitude, bins=20, color='g', density=True)
+        axes[0].axvline(np.mean(amplitude), ls="--", color="k", label="Mean")
+        axes[0].legend()
+
+        # Phase plot
+        axes[1].set_title("Phase (hour)")
+        axes[1].hist(phase, bins=20, color='m', density=True)
+        axes[1].axvline(np.mean(phase), ls="--", color="k", label="Mean")
+        axes[1].legend()
+
+        plt.tight_layout()
+
+        # Save amplitude & phase plot
+        amp_phase_plot_filename = os.path.splitext(model_file)[0] + "_amplitude_phase.png"
+        amp_phase_plot_path = os.path.join(plots_dir, amp_phase_plot_filename)
+        plt.savefig(amp_phase_plot_path, dpi=300)
+        plt.close()
+        print(f"Saved amplitude and phase plot to {amp_phase_plot_path}")
