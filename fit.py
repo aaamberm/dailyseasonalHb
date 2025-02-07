@@ -148,6 +148,7 @@ def create_pipe(
 ):
     trig_features = []
     periods_trig = []
+    covariate_labels_copy = covariate_labels.copy()
     try:
         assert len(time_features) == len(periods)
     except AssertionError as e:
@@ -160,6 +161,8 @@ def create_pipe(
         if key != "year":
             trig_features.append(key)
             periods_trig.append(periods[i])
+        else:
+            covariate_labels_copy.append(key) #only for year
 
     assert len(trig_features) == len(periods_trig)
     if scale_covariates:
@@ -169,7 +172,7 @@ def create_pipe(
 
     scaler.set_output(transform="pandas")
     ct = ColumnTransformer(
-        [("scaler", scaler, covariate_labels)],
+        [("scaler", scaler, covariate_labels_copy)],
         remainder="passthrough",
         force_int_remainder_cols=False,
         verbose_feature_names_out=False,
