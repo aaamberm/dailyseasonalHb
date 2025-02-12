@@ -5,7 +5,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 # Define paths
-outcome = "logFer" 
+outcome = "Hb" 
 models_dir = f"results/{outcome}/models"
 coefficients_dir = f"results/{outcome}/coefficients"
 plots_dir = f"results/{outcome}/plots"
