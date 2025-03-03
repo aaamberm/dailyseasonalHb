@@ -135,10 +135,7 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
 
     def predict(self, X):
         if self.nboot > 0:
-            out = []
-            for i in range(self.nboot):
-                out.append(self.lr_list[i].predict(X))
-            return np.array(out)
+            return np.array([self.lr_list[i].predict(X) for i in range(self.nboot)])
         else:
             return self.lr.predict(X)
 
@@ -207,6 +204,8 @@ def get_amplitude_phase(k1, k2, period):
     # and the peak is at phase
     ampl = (k1**2 + k2**2) ** 0.5
     phase = np.arctan2(k2, k1) * period / (2 * np.pi)
+    #make sure hours are increasing in regular order (or month etc.)
+    phase = np.where(k2 > 0, phase, period + phase) 
     return ampl, phase
     
 
@@ -243,6 +242,7 @@ class BioVarFitter(object):
         """
         self.time_features = time_features
         self.periods = periods
+        self.dict_time_periods = dict(zip(self.time_features, self.periods))
         if covariate_labels is None:
             self.covariate_labels = []
         else:
@@ -327,6 +327,7 @@ class BioVarFitter(object):
         else:
             coefs = dict(zip(feature_names_out, coefs))
         coefs["intercept"] = intercept
+                
         return coefs
 
     def compute_mean_binned_prediction_vs_t(self, time_feature, df=None, ylabel=None):
