@@ -110,7 +110,7 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
     def fit(self, X, y, sample_weight=None):
         if self.nboot > 0:
             for i in tqdm(range(self.nboot)):
-                lr = LinearRegression(copy_X=False)
+                lr = LinearRegression()
                 if sample_weight is not None:
                     X_, y_, sw = resample(X, y, sample_weight)
                 else:
