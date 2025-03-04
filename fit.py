@@ -110,7 +110,7 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
     def fit(self, X, y, sample_weight=None):
         if self.nboot > 0:
             for i in tqdm(range(self.nboot)):
-                lr = LinearRegression()
+                lr = LinearRegression(copy_X=False)
                 if sample_weight is not None:
                     X_, y_, sw = resample(X, y, sample_weight)
                 else:
@@ -159,7 +159,7 @@ def create_pipe(
             trig_features.append(key)
             periods_trig.append(periods[i])
         else:
-            covariate_labels_copy.append(key) #only for year
+            covariate_labels_copy.append(key)  # only for year
 
     assert len(trig_features) == len(periods_trig)
     if scale_covariates:
@@ -168,20 +168,20 @@ def create_pipe(
         scaler = FunctionTransformer(lambda x: x)
 
     scaler.set_output(transform="pandas")
-    ct = ColumnTransformer(
+    column_transformer = ColumnTransformer(
         [("scaler", scaler, covariate_labels_copy)],
         remainder="passthrough",
         force_int_remainder_cols=False,
         verbose_feature_names_out=False,
     )
-    ct.set_output(transform="pandas")
+    column_transformer.set_output(transform="pandas")
     pipe = Pipeline(
         [
             ("time_feats", TimeFeaturesExtractor(features_to_extract=time_features)),
             ("trig_feats", TrigTimeFeatureExtractor(trig_features, periods_trig)),
-            ("ct", ct),
+            ("ct", column_transformer),
             ("lr", BootstrapLinearRegression(nboot=bootstraps)),
-        ]
+        ],
     )
     return pipe
 
@@ -197,24 +197,23 @@ def create_X_y(df, date_label="DonatieDateTime", covariate_labels=[], ylabel="Hb
     return X, y
 
 
-
 def get_amplitude_phase(k1, k2, period):
     # such that:
     # k1 + cos(2*pi*x/period) + k2 * sin(2*pi*x/period) = ampl*cos(2*pi*(x-phi)/period)
     # and the peak is at phase
     ampl = (k1**2 + k2**2) ** 0.5
     phase = np.arctan2(k2, k1) * period / (2 * np.pi)
-    #make sure hours are increasing in regular order (or month etc.)
-    phase = np.where(k2 > 0, phase, period + phase) 
+    # make sure hours are increasing in regular order (or month etc.)
+    phase = np.where(k2 > 0, phase, period + phase)
     return ampl, phase
-    
 
 
 class BioVarFitter(object):
     """Object for fitting biological variation of Hb
-    
+
     Call signature: BioVarFitter(['hour', 'month'], [24, 12], covariate_labels=['Age'], df)
     """
+
     def __init__(
         self,
         time_features,
@@ -238,7 +237,7 @@ class BioVarFitter(object):
             df (pandas.DataFrame, optional): pandas dataframe with data, can always set later. Defaults to None.
             date_label (str, optional): label of DateTime label in df. Defaults to "DonatieDateTime".
             ylabel (str, optional): label of y value. Defaults to "Hb".
-            
+
         """
         self.time_features = time_features
         self.periods = periods
@@ -274,17 +273,20 @@ class BioVarFitter(object):
     def get_X_time_feats(self, X=None):
         if X is None:
             X = self.X
-        return self.pipe[:1].fit_transform(X)
+        return self.pipe[:1].transform(X)
+        # return self.pipe[:1].fit_transform(X)
 
     def get_X_trig_feats(self, X=None):
         if X is None:
             X = self.X
-        return self.pipe[:2].fit_transform(X)
+        return self.pipe[:2].transform(X)
+        # return self.pipe[:2].fit_transform(X)
 
     def get_X_scaled(self, X=None):
         if X is None:
             X = self.X
-        return self.pipe[:3].fit_transform(X)
+        return self.pipe[:3].transform(X)
+        # return self.pipe[:3].fit_transform(X)
 
     def fit(self, X=None, y=None, sample_weight=None, bootstraps=0):
         """Fit pipeline
@@ -327,10 +329,18 @@ class BioVarFitter(object):
         else:
             coefs = dict(zip(feature_names_out, coefs))
         coefs["intercept"] = intercept
-                
+
         return coefs
 
-    def compute_mean_binned_prediction_vs_t(self, time_feature, df=None, ylabel=None):
+    def get_hour_name_feature(self):
+        for time_feature in self.time_features:
+            if "hour" in time_feature:
+                return time_feature
+        return False
+
+    def compute_mean_binned_prediction_vs_t(
+        self, time_feature, df=None, ylabel=None, smooth=True
+    ):
         """Compute the mean of the predidction as a function of a time feature
         For example if time_feature='hour' then the mean prediction for every hour
         is computed.
@@ -343,10 +353,10 @@ class BioVarFitter(object):
 
         Returns:
             numpy array: t, mean(pred), std(pred), mean(y), std(y)
-                Mean in bins of t, if y is not available it is set to None 
+                Mean in bins of t, if y is not available it is set to None
         """
         assert time_feature in self.time_features
-        
+
         if df is not None:
             X, y = create_X_y(df, ylabel=ylabel)
         else:
@@ -354,7 +364,6 @@ class BioVarFitter(object):
             y = self.y
 
         df = self.get_X_time_feats(X)
-
         pred = self.predict()
 
         if self.pipe["lr"].nboot > 0:
@@ -365,24 +374,63 @@ class BioVarFitter(object):
             pred_var = 0
         df["pred_mean"] = pred_mean
         df["pred_var"] = pred_var
-        t, pred_mean, pred_var = (
+        t_pred, pred_mean, pred_var = (
             df.groupby(time_feature)[["pred_mean", "pred_var"]]
             .mean()
             .reset_index()
             .values.T
         )
+        pred_std = np.sqrt(pred_var)
+
+        scaling = np.mean(pred_mean)
+        if smooth:
+            # Create new dataframe with smooth xs
+            # and then fill other columsn with mean of original data
+            #always scale with original groupby as above to match them...
+            nt = 100
+            xs = np.linspace(df[time_feature].min(), df[time_feature].max(), nt)
+            X_s = pd.DataFrame({time_feature: xs})
+            
+            for col in df.columns:
+                if col not in X_s.columns:
+                    # if col in self.time_features:
+                        # set at where cos(x) = 0 -> phase + pi/2
+                    #     X_s[col] = (
+                    #         self.get_amplitude_phase(col, self.dict_time_periods[col])[
+                    #             1
+                    #         ]
+                    #         + self.dict_time_periods[col] / 4
+                    #     )
+                    # else: 
+                    X_s[col] = df[col].mean() #above is not necessary...
+
+            pred = self.pipe[1:].predict(X_s)
+            #scale the prediction smooth with the mean of the actual prediction, hope this works in all cases...:)
+            pred *= scaling/np.mean(pred)
+            t_pred = xs
+            
+            if self.pipe["lr"].nboot > 0:
+                pred_mean = pred.mean(axis=0)
+                pred_std = pred.std(axis=0)
+            else:
+                pred_mean = pred
+                pred_std = 0
+            
         if y is not None:
             df[self.ylabel] = y
-            _, y_mean = df.groupby(time_feature)[self.ylabel].mean().reset_index().values.T
-            _, y_std = df.groupby(time_feature)[self.ylabel].std().reset_index().values.T
+            t_data, y_mean = (
+                df.groupby(time_feature)[self.ylabel].mean().reset_index().values.T
+            )
+            _, y_std = (
+                df.groupby(time_feature)[self.ylabel].std().reset_index().values.T
+            )
             _, n = df.groupby(time_feature)[self.ylabel].count().reset_index().values.T
-            y_std = y_std/n**0.5
+            y_std = y_std / n**0.5
         else:
             y_mean = None
             y_std = None
-            
-        return t, pred_mean, np.sqrt(pred_var), y_mean, y_std
-        
+
+        return t_pred, pred_mean, pred_std, t_data, y_mean, y_std
 
     def get_amplitude_phase(self, time_feature, period, coefs=None):
         "Return ampl and phase of time_feature, if bootstraps return all samples"
@@ -399,35 +447,35 @@ class BioVarFitter(object):
 
 # if __name__ == "__main__":
 
-    # df = pd.read_parquet(
-    #     "/mnt/c/Users/potha01m/data/processed_data/all_volbloed.parquet",
-    #     columns=[
-    #         "KeyID",
-    #         "Hb",
-    #         "DonatieDateTime",
-    #         "Donatiecentrumcode",
-    #         "Geboortedatum",
-    #         "Geslacht",
-    #         "Donatiesoortcode",
-    #         # "Donatie_Tijd_Start",
-    #         # "Donatie_Tijd_Eind",
-    #         # "RegistratieTijd",
-    #     ],
-    #     filters=[
-    #         [
-    #             ("DonatieDateTime", ">", pd.to_datetime("2011-01-01")),
-    #             # ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
-    #             ("Donatiesoortcode", "==", "N"),
-    #             # ('Donatiecentrumcode', 'not in', ['AD190', 'AD191', 'AD194']),
-    #         ]
-    #     ],
-    # )
-    # df["Hb"] = df["Hb"].mask((df["Hb"] < 4) | (df["Hb"] > 13))
-    # df["hour_since_midnight"] = (
-    #     df["DonatieDateTime"] - df["DonatieDateTime"].dt.normalize()
-    # ) / pd.Timedelta("1 hour")
-    # df = df.query("~Hb.isna()")
-    # # df.drop('DonatieDateTime', axis=1, inplace=True)
-    # df = df.query(
-    #     "hour_since_midnight > 8 & hour_since_midnight < 21 & Geslacht == 'F'"
-    # )  # .sample(100000)
+# df = pd.read_parquet(
+#     "/mnt/c/Users/potha01m/data/processed_data/all_volbloed.parquet",
+#     columns=[
+#         "KeyID",
+#         "Hb",
+#         "DonatieDateTime",
+#         "Donatiecentrumcode",
+#         "Geboortedatum",
+#         "Geslacht",
+#         "Donatiesoortcode",
+#         # "Donatie_Tijd_Start",
+#         # "Donatie_Tijd_Eind",
+#         # "RegistratieTijd",
+#     ],
+#     filters=[
+#         [
+#             ("DonatieDateTime", ">", pd.to_datetime("2011-01-01")),
+#             # ("DonatieDateTime", ">", pd.to_datetime("2010-01-01")),
+#             ("Donatiesoortcode", "==", "N"),
+#             # ('Donatiecentrumcode', 'not in', ['AD190', 'AD191', 'AD194']),
+#         ]
+#     ],
+# )
+# df["Hb"] = df["Hb"].mask((df["Hb"] < 4) | (df["Hb"] > 13))
+# df["hour_since_midnight"] = (
+#     df["DonatieDateTime"] - df["DonatieDateTime"].dt.normalize()
+# ) / pd.Timedelta("1 hour")
+# df = df.query("~Hb.isna()")
+# # df.drop('DonatieDateTime', axis=1, inplace=True)
+# df = df.query(
+#     "hour_since_midnight > 8 & hour_since_midnight < 21 & Geslacht == 'F'"
+# )  # .sample(100000)
