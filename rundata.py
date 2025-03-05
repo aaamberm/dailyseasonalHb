@@ -40,7 +40,7 @@ for filename in os.listdir(data_folder):
             covariate_labels=["Age"],
             ylabel=outcome,
         )
-        bvf.fit(bootstraps=10)
+        bvf.fit(bootstraps=1000)
 
         # Remove .feather from filename
         base_filename = os.path.splitext(filename)[0]
@@ -94,7 +94,7 @@ for filename in os.listdir(data_folder):
         ts = {}
         for ax, (label, period) in zip(axs, zip(labels, periods)):
             # Compute mean binned predictions
-            t, pred_mean, pred_std, y, yerr = bvf.compute_mean_binned_prediction_vs_t(label)
+            t, pred_mean, pred_std, t_data, y_mean, y_std = bvf.compute_mean_binned_prediction_vs_t(label, smooth=True)
 
             # Plot model predictions
             pl = ax.plot(t, pred_mean, "C0-")
@@ -105,7 +105,7 @@ for filename in os.listdir(data_folder):
                 color=pl[0].get_color(),
                 alpha=0.2,
             )
-            ax.errorbar(t, y, yerr=yerr, marker="o", color="k", ls="")
+            ax.errorbar(t_data, y_mean, yerr=y_std, marker="o", color="k", ls="")
             t_smooth = np.linspace(t.min(), t.max()+1, 200) #+1 for end hour/month
             ts[label] = t_smooth
             if period is not None:
@@ -133,14 +133,14 @@ for filename in os.listdir(data_folder):
                     offset += preds[key].mean(axis=0)
                 print(label, key, np.mean(offset))
             pred = intercept + pred + offset 
-            ax.plot(ts[label], pred.mean(axis=1), color="r")
-            ax.fill_between(
-                ts[label],
-                np.percentile(pred, 2.5, axis=1),
-                np.percentile(pred, 97.5, axis=1),
-                color="r",
-                alpha=0.4,
-            )
+            # ax.plot(ts[label], pred.mean(axis=1), color="r")
+            # ax.fill_between(
+            #     ts[label],
+            #     np.percentile(pred, 2.5, axis=1),
+            #     np.percentile(pred, 97.5, axis=1),
+            #     color="r",
+            #     alpha=0.4,
+            # )
 
             # Set axis labels and legend
             ax.set_xlabel(label)

@@ -352,7 +352,7 @@ class BioVarFitter(object):
             ylabel (str, optional): Defaults to "Hb". Defaults to None.
 
         Returns:
-            numpy array: t, mean(pred), std(pred), mean(y), std(y)
+            numpy array: t, pred_mean, pred_std, t_data, y_mean, y_std
                 Mean in bins of t, if y is not available it is set to None
         """
         assert time_feature in self.time_features
