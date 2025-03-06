@@ -7,10 +7,25 @@ import pickle
 from fit import BioVarFitter
 
 # Specify outcome variable
-outcome = "Hb"  # Change to "logFer" as needed
+outcome = "logFer"  # Change to "logFer" or "Hb" as needed
 
 # Define colors based on outcome
 plot_color = "blue" if outcome == "Hb" else "red"
+
+# Define title name based on used dataset
+dataset_titles = {
+    "females": "All Females",
+    "females_a45": "Females Aged 45+",
+    "females_a60": "Females Aged 60+",
+    "females_openingtimes": "Females (excluding opening times)",
+    "females_openingtimes2": "Females (excluding opening times2)",
+    "females_u45": "Females Under 45",
+    "females_u60": "Females Under 60",
+    "males_a60": "Males Aged 60+",
+    "males_openingtimes": "Males (excluding opening times)",
+    "males_openingtimes2": "Males (excluding opening times2)",
+    "males_u60": "Males Under 60"
+}
 
 # Define paths based on outcome
 data_folder = "data"
@@ -77,8 +92,18 @@ def process_and_plot(file_list, gender_key):
         )
         bvf.fit(bootstraps=1000)
 
+        # Save the fitted model
+        base_filename = os.path.splitext(filename)[0]
+        model_filename = os.path.join(output_dirs["models"], f"{base_filename}.pkl")
+        with open(model_filename, "wb") as f:
+            pickle.dump(bvf, f)
+        print(f"Saved model to {model_filename}")
+
+        suptitle_text = dataset_titles.get(base_filename, "Dataset Not Found")  # Default if not in dict
+
         # Plot setup
         f, axs = plt.subplots(1, 3, figsize=(12, 5))
+        f.suptitle(f"{suptitle_text}", fontsize=16)
         labels = ["hour_continuous", "month", "year"]
 
         for ax, label in zip(axs, labels):
@@ -106,7 +131,6 @@ def process_and_plot(file_list, gender_key):
         plt.tight_layout()
 
         # Save the plot
-        base_filename = os.path.splitext(filename)[0]
         plot_filename = os.path.join(output_dirs["plots"], f"{base_filename}.png")
         plt.savefig(plot_filename, dpi=300)
         plt.close()
