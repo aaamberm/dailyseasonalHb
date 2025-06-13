@@ -18,6 +18,8 @@ from sklearn.pipeline import make_pipeline, Pipeline
 from sklearn.utils import resample
 from tqdm import tqdm
 
+from sklearn.utils.validation import _check_sample_weight, check_is_fitted, validate_data
+from scipy.sparse import csr_matrix
 
 def cos_func(x, period=24):
     return np.cos(2 * np.pi * x / period)
@@ -110,7 +112,7 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
     def fit(self, X, y, sample_weight=None):
         if self.nboot > 0:
             for i in tqdm(range(self.nboot)):
-                lr = LinearRegression()
+                lr = LinearRegression(copy_X=False)
                 if sample_weight is not None:
                     X_, y_, sw = resample(X, y, sample_weight)
                 else:
@@ -120,6 +122,7 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
                 self.lr_list.append(lr)
 
         self.lr.fit(X, y, sample_weight=sample_weight)  # on full dataset
+        self._is_fitted = True
 
     def get_intercept_and_coefs(self):
         if self.nboot > 0:
@@ -132,13 +135,26 @@ class BootstrapLinearRegression(BaseEstimator, TransformerMixin):
             return np.array(intercepts), np.array(coefs)
         else:
             return self.lr.intercept_, self.lr.coef_
-
-    def predict(self, X):
-        if self.nboot > 0:
-            return np.array([self.lr_list[i].predict(X) for i in range(self.nboot)])
-        else:
+        
+    def predict(self, X, full=False):
+        #full: return only fitted on full dataset, not bootstraps
+        if self.nboot == 0 or full:
             return self.lr.predict(X)
+        else: 
+            # check_is_fitted(self)
+            
+            out = np.empty((self.nboot, len(X)))
+            X = validate_data(self, X.values, accept_sparse=["csr", "csc", "coo"], reset=False)
+        
+            for i in range(self.nboot):
+                lr = self.lr_list[i]
+                out[i] = X @ lr.coef_ + lr.intercept_
+            return out
+            # X = csr_matrix(X)
+            # return np.array([self.lr_list[i].predict(X) for i in range(self.nboot)])
 
+    def __sklearn_is_fitted__(self):
+        return hasattr(self, "_is_fitted") and self._is_fitted
 
 def create_pipe(
     time_features, periods, covariate_labels=[], scale_covariates=True, bootstraps=0
@@ -171,7 +187,7 @@ def create_pipe(
     column_transformer = ColumnTransformer(
         [("scaler", scaler, covariate_labels_copy)],
         remainder="passthrough",
-        force_int_remainder_cols=False,
+        # force_int_remainder_cols=False,
         verbose_feature_names_out=False,
     )
     column_transformer.set_output(transform="pandas")
@@ -206,6 +222,15 @@ def get_amplitude_phase(k1, k2, period):
     # make sure hours are increasing in regular order (or month etc.)
     phase = np.where(k2 > 0, phase, period + phase)
     return ampl, phase
+
+def calculate_zeros(phase, period):
+    out = []
+    for n in [-3, -1, 1, 3]:
+        x = phase + n*period/4
+        if x > 0 and x < period: 
+            out.append(x)
+    return out
+        
 
 
 class BioVarFitter(object):
@@ -307,11 +332,12 @@ class BioVarFitter(object):
             self.y = y
         return self.pipe.fit(self.X, self.y, lr__sample_weight=sample_weight)
 
-    def predict(self, X=None):
+    def predict(self, X=None, full=False):
         "Predict Sklearn style"
+        
         if X is None:
             X = self.X
-        return self.pipe.predict(X)
+        return self.pipe.predict(X, full=full)
 
     def get_coefs(self):
         """Get coefficients from linearregression, if
@@ -363,27 +389,19 @@ class BioVarFitter(object):
             X = self.X
             y = self.y
 
+        
         df = self.get_X_time_feats(X)
-        pred = self.predict()
 
-        if self.pipe["lr"].nboot > 0:
-            pred_mean = pred.mean(axis=0)
-            pred_var = pred.var(axis=0)
-        else:
-            pred_mean = pred
-            pred_var = 0
-        df["pred_mean"] = pred_mean
-        df["pred_var"] = pred_var
-        t_pred, pred_mean, pred_var = (
-            df.groupby(time_feature)[["pred_mean", "pred_var"]]
-            .mean()
-            .reset_index()
-            .values.T
-        )
-        pred_std = np.sqrt(pred_var)
-
-        scaling = np.mean(pred_mean)
         if smooth:
+            pred = self.predict(full=True) #only get full, not all bootstraps, saves time!
+            df["pred"] = pred
+            t_pred, pred_mean = (
+                df.groupby(time_feature)["pred"]
+                .mean()
+                .reset_index()
+                .values.T
+            )
+            scaling = np.mean(pred_mean)
             # Create new dataframe with smooth xs
             # and then fill other columsn with mean of original data
             #always scale with original groupby as above to match them...
@@ -415,7 +433,24 @@ class BioVarFitter(object):
             else:
                 pred_mean = pred
                 pred_std = 0
-            
+        else: 
+            pred = self.predict() #here we do want to get all bootstrapped ones
+            if self.pipe["lr"].nboot > 0:
+                pred_mean = pred.mean(axis=0)
+                pred_var = pred.var(axis=0)
+            else:
+                pred_mean = pred
+                pred_var = 0
+ 
+            df["pred_mean"] = pred_mean
+            df["pred_var"] = pred_var
+            t_pred, pred_mean, pred_var = (
+                df.groupby(time_feature)[["pred_mean", "pred_var"]]
+                .mean()
+                .reset_index()
+                .values.T
+            )
+            pred_std = np.sqrt(pred_var)
         if y is not None:
             df[self.ylabel] = y
             t_data, y_mean = (
@@ -429,6 +464,7 @@ class BioVarFitter(object):
         else:
             y_mean = None
             y_std = None
+            t_data = None
 
         return t_pred, pred_mean, pred_std, t_data, y_mean, y_std
 
