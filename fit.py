@@ -365,7 +365,7 @@ class BioVarFitter(object):
         return False
 
     def compute_mean_binned_prediction_vs_t(
-        self, time_feature, df=None, ylabel=None, smooth=True
+        self, time_feature, df=None, ylabel=None, smooth=True, bins=None
     ):
         """Compute the mean of the predidction as a function of a time feature
         For example if time_feature='hour' then the mean prediction for every hour
@@ -381,7 +381,7 @@ class BioVarFitter(object):
             numpy array: t, pred_mean, pred_std, t_data, y_mean, y_std
                 Mean in bins of t, if y is not available it is set to None
         """
-        assert time_feature in self.time_features
+        assert time_feature in self.time_features+self.covariate_labels
 
         if df is not None:
             X, y = create_X_y(df, ylabel=ylabel)
@@ -389,14 +389,17 @@ class BioVarFitter(object):
             X = self.X
             y = self.y
 
-        
         df = self.get_X_time_feats(X)
 
         if smooth:
             pred = self.predict(full=True) #only get full, not all bootstraps, saves time!
             df["pred"] = pred
+            if bins is not None:
+                df_gb = df.groupby(pd.cut(df[time_feature], bins))
+            else:
+                df_gb = df.groupby(time_feature)
             t_pred, pred_mean = (
-                df.groupby(time_feature)["pred"]
+                df_gb["pred"]
                 .mean()
                 .reset_index()
                 .values.T
@@ -444,23 +447,44 @@ class BioVarFitter(object):
  
             df["pred_mean"] = pred_mean
             df["pred_var"] = pred_var
+            
+            #have to do this again...
+            if bins is not None:
+                df_gb = df.groupby(pd.cut(df[time_feature], bins))
+            else:
+                df_gb = df.groupby(time_feature)
+                
             t_pred, pred_mean, pred_var = (
-                df.groupby(time_feature)[["pred_mean", "pred_var"]]
+                df_gb[["pred_mean", "pred_var"]]
                 .mean()
                 .reset_index()
                 .values.T
             )
-            pred_std = np.sqrt(pred_var)
+            if bins is not None:
+                t_pred = np.array([t.mid for t in t_pred], dtype='float')
+                
+            pred_mean = np.array(pred_mean, dtype='float')
+            pred_std = np.sqrt(np.array(pred_var, dtype='float'))
+        
+        #bin data    
         if y is not None:
             df[self.ylabel] = y
+            if bins is not None:
+                df_gb = df.groupby(pd.cut(df[time_feature], bins))
+            else:
+                df_gb = df.groupby(time_feature)
+            
             t_data, y_mean = (
-                df.groupby(time_feature)[self.ylabel].mean().reset_index().values.T
+                df_gb[self.ylabel].mean().reset_index().values.T
             )
             _, y_std = (
-                df.groupby(time_feature)[self.ylabel].std().reset_index().values.T
+                df_gb[self.ylabel].std().reset_index().values.T
             )
-            _, n = df.groupby(time_feature)[self.ylabel].count().reset_index().values.T
+            _, n = df_gb[self.ylabel].count().reset_index().values.T
             y_std = y_std / n**0.5
+            if bins is not None:
+                t_data = np.array([t.mid for t in t_data], dtype='float')
+            
         else:
             y_mean = None
             y_std = None
@@ -479,6 +503,59 @@ class BioVarFitter(object):
             period,
         )
         return ampl, phase
+
+
+def plot_and_export_label(bvf, label, ax=None, plot_color='k', ylabel='Hb', output_file=None, bins=None):
+    if ax is None:
+        f, ax = plt.subplots(1)
+        
+    t_smooth, pred_mean_smooth, pred_std_smooth, _, _, _ = bvf.compute_mean_binned_prediction_vs_t(label, smooth=True, bins=bins)
+    t, pred_mean, pred_std, t_data, y_mean, y_std = bvf.compute_mean_binned_prediction_vs_t(label, smooth=False, bins=bins)
+    
+    if output_file is not None: 
+        print(f"Saving at {output_file}...csv")
+        df_data = pd.DataFrame({label: t_data, 'Hb_mean': y_mean, 'Hb_std': y_std})
+        df_pred_smooth = pd.DataFrame({label: t_smooth, 'Hb_pred_mean': pred_mean_smooth, 'Hb_pred_std': pred_std_smooth})
+         
+        df_pred = pd.DataFrame({label: t, 'Hb_pred_mean': pred_mean, 'Hb_pred_std': pred_std})
+        
+        df_data.to_csv(f"{output_file}_plot_{label}_mean_data.csv")
+        df_pred.to_csv(f"{output_file}_plot_{label}_mean_pred.csv")
+        df_pred_smooth.to_csv(f"{output_file}_plot_{label}_mean_pred_smooth.csv") 
+    
+
+    ax.plot(t, pred_mean, color=plot_color)
+    ax.fill_between(
+        t,
+        pred_mean - pred_std,
+        pred_mean + pred_std,
+        color=plot_color,
+        alpha=0.2,
+    )
+    ax.plot(t_smooth, pred_mean_smooth, color=plot_color)
+    ax.fill_between(
+        t_smooth,
+        pred_mean_smooth - pred_std_smooth,
+        pred_mean_smooth + pred_std_smooth,
+        color=plot_color,
+        alpha=0.2,
+    )
+    ax.errorbar(t_data, y_mean, yerr=y_std, marker="o", color="k", ls="")
+
+    ax.set_xlabel(label)
+    ax.set_ylabel(f"Mean {ylabel}")
+    
+
+def plot_and_export(bvf, labels, plot_color='C0', ylabel='Hb [mmol/L]', output_file=None):
+
+    f, axs = plt.subplots(1, len(labels), figsize=(len(labels)*4, 5))
+
+    for ax, label in zip(axs, labels):
+        if label == 'Age':
+            bins = [0, 20, 30, 40, 50, 60, 70, 100]
+        else:
+            bins = None
+        plot_and_export_label(bvf, label, ax=ax, plot_color=plot_color, ylabel=ylabel, output_file=output_file, bins=bins)
 
 
 # if __name__ == "__main__":
