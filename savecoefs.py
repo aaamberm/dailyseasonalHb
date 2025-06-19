@@ -96,38 +96,6 @@ for model_file in os.listdir(models_dir):
             plt.close()
             print(f"Saved coefficient plot to {coef_plot_path}")
 
-        # Extract amplitude and phase for different time scales
-        time_scales = {'hour_continuous': 24, 'month': 12}
-        
-        for time_scale, period in time_scales.items():
-            amplitude, phase = bvf.get_amplitude_phase(time_scale, period)
-            
-            # Save amplitude and phase as Feather
-            amp_phase_df = pd.DataFrame({'amplitude': amplitude, 'phase': phase})
-            amp_phase_filename = os.path.splitext(model_file)[0] + f"_{time_scale}_amp_phase.feather"
-            amp_phase_path = os.path.join(coefficients_dir, amp_phase_filename)
-            amp_phase_df.to_feather(amp_phase_path)
-            print(f"Saved {time_scale} amplitude and phase to {amp_phase_path}")
-            
-            # Compute means and 95% CI
-            amplitude_mean = np.mean(amplitude)
-            amplitude_ci = 1.96 * np.std(amplitude) / np.sqrt(len(amplitude))
-            phase_mean = np.mean(phase)
-            phase_ci = 1.96 * np.std(phase) / np.sqrt(len(phase))
-            intercept_mean = np.mean(coefs['intercept']) if 'intercept' in coefs else None
-            intercept_ci = 1.96 * np.std(coefs['intercept']) / np.sqrt(len(coefs['intercept'])) if 'intercept' in coefs else None
-            
-            # Save to text file
-            text_filename = os.path.splitext(model_file)[0] + f"_{time_scale}_summary.txt"
-            text_path = os.path.join(txt_dir, text_filename)
-            with open(text_path, 'w') as text_file:
-                text_file.write(f"Summary for {time_scale} period")
-                text_file.write(f"\nAmplitude: {amplitude_mean:.4f} +/- {amplitude_ci:.4f}")
-                text_file.write(f"\nPhase: {phase_mean:.4f} +/-  {phase_ci:.4f}")
-                if intercept_mean is not None:
-                    text_file.write(f"\nIntercept: {intercept_mean:.4f} +/-  {intercept_ci:.4f}")
-            
-            print(f"Saved {time_scale} summary statistics to {text_path}")
 
             # --- Combined Plot for Amplitude, Phase, and Intercept ---
             fig, axes = plt.subplots(1, 3, figsize=(15, 5))

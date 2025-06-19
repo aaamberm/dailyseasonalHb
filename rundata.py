@@ -3,79 +3,74 @@ import numpy as np
 import matplotlib.pyplot as plt
 import pandas as pd
 import pickle
+import argparse
 
-from fit import BioVarFitter
+from fit import BioVarFitter, plot_and_export
+
+parser = argparse.ArgumentParser(description="Run BioVarFitter on datasets.")
+parser.add_argument(
+    "-outcome",
+    type=str,
+    default="Hb",
+    choices=["Hb", "logFer"],
+    help="Specify the outcome variable to analyze (Hb or logFer).",
+)
+parser.add_argument(
+    "-data_folder",
+    type=str,
+    default="/home/mpothast/win/OneDrive - Sanquin/Daily variation/data",
+)
+parser.add_argument("-output_folder", type=str, default="./results/")
+
+args = parser.parse_args()
 
 # Specify outcome variable
-outcome = "logFer"  # Change to "logFer" or "Hb" as needed
+outcome = args.outcome
+print("Using outcome:", outcome)
+data_folder = args.data_folder
 
-# Define colors based on outcome
-plot_color = "blue" if outcome == "Hb" else "red"
-
-# Define title name based on used dataset
-dataset_titles = {
-    "females": "All Females",
-    "females_a45": "Females Aged 45+",
-    "females_a60": "Females Aged 60+",
-    "females_openingtimes": "Females (excluding opening times)",
-    "females_openingtimes2": "Females (excluding opening times2)",
-    "females_u45": "Females Under 45",
-    "females_u60": "Females Under 60",
-    "males_a60": "Males Aged 60+",
-    "males_openingtimes": "Males (excluding opening times)",
-    "males_openingtimes2": "Males (excluding opening times2)",
-    "males_u60": "Males Under 60"
-}
-
-# Define paths based on outcome
-data_folder = "data"
-output_base = f"results/{outcome}"
+output_base = f"{args.output_folder}/{outcome}"
+print(f"Saving results at {output_base}")
 output_dirs = {
     "models": os.path.join(output_base, "models"),
     "plots": os.path.join(output_base, "plots"),
     "coefficients": os.path.join(output_base, "coefficients"),
+    "summary": os.path.join(output_base, "summary"),
 }
 
 # Ensure output directories exist
 for path in output_dirs.values():
     os.makedirs(path, exist_ok=True)
 
-# Manually define y-axis limits for each plot type and gender
-y_axis_limits = {
-    "Hb": {
-        "males": {
-            "hour_continuous": (9.1, 9.7),
-            "month": (9.25, 9.55),
-            "year": (9.25, 9.55)
-        },
-        "females": {
-            "hour_continuous": (8.2, 8.8),
-            "month": (8.35, 8.65),
-            "year": (8.35, 8.65)
-        },
-    },
-    "logFer": {
-        "males": {
-            "hour_continuous": (2.0, 2.5),
-            "month": (2.0, 2.5),
-            "year": (2.0, 2.5),
-        },
-        "females": {
-            "hour_continuous": (1.5, 2.5),
-            "month": (1.5, 2.5),
-            "year": (1.5, 2.5),
-        },
-    },
-}
 
 # Identify male and female datasets based on filenames
-male_files = [f for f in os.listdir(data_folder) if "male" in f.lower() and f.endswith(".feather")]
-female_files = [f for f in os.listdir(data_folder) if "female" in f.lower() and f.endswith(".feather")]
+male_files = [
+    f
+    for f in os.listdir(data_folder)
+    if not "female" in f.lower() and f.endswith(".feather")
+]
+female_files = [
+    f
+    for f in os.listdir(data_folder)
+    if "female" in f.lower() and f.endswith(".feather")
+]
+
+
+time_labels = ["hour_continuous", "month", "year"]
+periods = [24, 12, None]
+covariate_labels = ["Age"]
+N_BOOTSTRAPS = 1000
+
 
 # Function to process and plot each dataset
 def process_and_plot(file_list, gender_key):
+    from collections import defaultdict
+
+    summary = defaultdict(list)
+
     for filename in file_list:
         file_path = os.path.join(data_folder, filename)
+        summary["name"].append(filename)
         print(f"Processing: {file_path}")
 
         # Read data
@@ -83,14 +78,15 @@ def process_and_plot(file_list, gender_key):
         df = df.dropna(subset=[outcome])
 
         # Fit model
+
         bvf = BioVarFitter(
-            ["hour_continuous", "month", "year"],
-            [24, 12, None],
+            time_labels,
+            periods,
             df=df,
-            covariate_labels=["Age"],
+            covariate_labels=covariate_labels,
             ylabel=outcome,
         )
-        bvf.fit(bootstraps=1000)
+        bvf.fit(bootstraps=N_BOOTSTRAPS)
 
         # Save the fitted model
         base_filename = os.path.splitext(filename)[0]
@@ -99,42 +95,86 @@ def process_and_plot(file_list, gender_key):
             pickle.dump(bvf, f)
         print(f"Saved model to {model_filename}")
 
-        suptitle_text = dataset_titles.get(base_filename, "Dataset Not Found")  # Default if not in dict
+        plot_and_export(
+            bvf, output_file=os.path.join(output_dirs["plots"], f"{base_filename}")
+        )
 
-        # Plot setup
-        f, axs = plt.subplots(1, 3, figsize=(12, 5))
-        f.suptitle(f"{suptitle_text}", fontsize=16)
-        labels = ["hour_continuous", "month", "year"]
+        print("Saved plots at ", output_dirs["plots"])
+        coefs = bvf.get_coefs()
+        coefs_full = bvf.get_coefs(full=True)
+        # TODO: save as excel files
+        # Convert coefficients to a DataFrame and save as .csv
+        coef_df = pd.DataFrame.from_dict(coefs)
+        coef_filename = base_filename + ".csv"
+        coef_path = os.path.join(output_dirs["coefficients"], coef_filename)
+        coef_df.to_csv(coef_path)
+        print(f"Saved coefficients to {coef_path}")
 
-        for ax, label in zip(axs, labels):
-            # Compute mean binned predictions (your original approach)
-            t, pred_mean, pred_std, t_data, y_mean, y_std = bvf.compute_mean_binned_prediction_vs_t(label, smooth=True)
-
-            # Plot the model fit (single fit as in your original code)
-            ax.plot(t, pred_mean, color=plot_color)
-            ax.fill_between(
-                t,
-                pred_mean - pred_std,
-                pred_mean + pred_std,
-                color=plot_color,
-                alpha=0.2,
+        for time_scale, period in bvf.dict_time_periods.items():
+            if period is None:
+                continue
+            amplitude, phase = bvf.get_amplitude_phase(time_scale, period)
+            # Save amplitude and phase as .csv
+            amp_phase_df = pd.DataFrame({"amplitude": amplitude, "phase": phase})
+            amp_phase_filename = base_filename + f"_{time_scale}_amp_phase.csv"
+            amp_phase_path = os.path.join(
+                output_dirs["coefficients"], amp_phase_filename
             )
-            ax.errorbar(t_data, y_mean, yerr=y_std, marker="o", color="k", ls="")
+            amp_phase_df.to_csv(amp_phase_path)
+            print(f"Saved {time_scale} amplitude and phase to {amp_phase_path}")
 
-            # Set axis labels and manually-defined y-limits
-            ax.set_xlabel(label)
-            ax.set_ylabel(f"Mean {outcome}")
-            ax.set_ylim(y_axis_limits[outcome][gender_key][label])  # Apply fixed y-axis limits
-            ax.legend()
+            # Ampl and phase fitted on full dataset, no bootstraps
+            amplitude_full, phase_full = bvf.get_amplitude_phase(
+                time_scale, period, full=True
+            )
+            # Compute means and 95% CI
+            amplitude_mean = np.mean(amplitude)
+            amplitude_ci_low = np.percentile(amplitude, 2.5)
+            amplitude_ci_high = np.percentile(amplitude, 97.5)
+            phase_mean = np.mean(phase)
+            phase_ci_low = np.percentile(phase, 2.5)
+            phase_ci_high = np.percentile(phase, 97.5)
+            measor_mean = np.mean(coefs["intercept"]) if "intercept" in coefs else None
+            mesor_full = coefs_full["intercept"] if "intercept" in coefs_full else None
+            mesor_ci_low = (
+                np.percentile(coefs["intercept"], 2.5) if "intercept" in coefs else None
+            )
+            mesor_ci_high = (
+                np.percentile(coefs["intercept"], 97.5)
+                if "intercept" in coefs
+                else None
+            )
 
-        # Adjust layout
-        plt.tight_layout()
+            summary[f"amplitude_{time_scale}_{period}"].append(amplitude_full)
+            summary[f"amplitude_ci_low_{time_scale}_{period}"].append(amplitude_ci_low)
+            summary[f"amplitude_ci_high_{time_scale}_{period}"].append(
+                amplitude_ci_high
+            )
+            summary[f"phase_{time_scale}_{period}"].append(phase_full)
+            summary[f"phase_ci_low_{time_scale}_{period}"].append(phase_ci_low)
+            summary[f"phase_ci_high_{time_scale}_{period}"].append(phase_ci_high)
+            if mesor_full is not None:
+                summary[f"mesor_{time_scale}_{period}"].append(mesor_full)
+                summary[f"mesor_ci_low_{time_scale}_{period}"].append(mesor_ci_low)
+                summary[f"mesor_ci_high_{time_scale}_{period}"].append(mesor_ci_high)
 
-        # Save the plot
-        plot_filename = os.path.join(output_dirs["plots"], f"{base_filename}.png")
-        plt.savefig(plot_filename, dpi=300)
-        plt.close()
-        print(f"Saved plot to {plot_filename}")
+            # Save to text file
+            # text_filename = base_filename + f"_{time_scale}_summary.txt"
+            # text_path = os.path.join(output_dirs['txt'], text_filename)
+            # with open(text_path, 'w') as text_file:
+            #     text_file.write(f"Summary for {time_scale} period")
+            #     text_file.write(f"\nAmplitude: {amplitude_full:.4f} 95% CI [{amplitude_ci_low:.4f}, {amplitude_ci_high:.4f}]")
+            #     text_file.write(f"\nPhase: {phase_full:.4f} 95% CI  [{phase_ci_low:.4f}, {phase_ci_high:.4f}[]")
+            #     if intercept_full is not None:
+            #         text_file.write(f"\nIntercept: {intercept_full:.4f} 95% CI  [{intercept_ci_low:.4f}, {intercept_ci_high:.4f}]")
+
+            # print(f"Saved {time_scale} summary statistics to {text_path}")
+
+    pd.DataFrame(summary).to_excel(
+        os.path.join(output_dirs["summary"], f"summary_{gender_key}.xlsx"), index=False
+    )
+    print(f"Saved summary stats to {output_dirs['summary']}")
+
 
 # Process male and female datasets separately with manually-set y-axis limits
 process_and_plot(male_files, "males")
