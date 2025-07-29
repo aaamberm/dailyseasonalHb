@@ -39,7 +39,7 @@ Output Structure:
 
 ------------------------------------------------------------
 
-2. summarize_datasets.py — Generate Summary Statistics
+2. summarystats.py — Generate Summary Statistics
 -------------------------------------------------------
 
 Purpose:
