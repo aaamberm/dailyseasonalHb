@@ -39,7 +39,7 @@ Output Structure:
 
 ------------------------------------------------------------
 
-2. summarize_datasets.py — Generate Summary Statistics
+2. summarystats.py — Generate Summary Statistics
 -------------------------------------------------------
 
 Purpose:
@@ -48,7 +48,7 @@ Purpose:
 
 Usage:
 
-    python summarize_datasets.py \
+    python summarystats.py \
       -data_folder /path/to/data \
       -output_folder /path/to/results/summarystats \
       -columns Hb Ferritine Age
