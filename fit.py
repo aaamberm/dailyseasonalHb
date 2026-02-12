@@ -241,6 +241,10 @@ def calculate_zeros(phase, period):
     return out
 
 
+#TODO: add comparison with linear model (without trig features) to see if trig features are significant
+#TODO: add comparison with model with temperature and with daylight instead of month
+#TODO: add year/age to summary output
+
 class BioVarFitter(object):
     """Object for fitting biological variation of Hb
 
