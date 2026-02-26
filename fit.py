@@ -179,7 +179,7 @@ def create_pipe(
         raise e
 
     for i, key in enumerate(time_features):
-        if key != "year":
+        if periods[i] is not None:
             trig_features.append(key)
             periods_trig.append(periods[i])
         else:
@@ -509,10 +509,35 @@ class BioVarFitter(object):
             period,
         )
         return ampl, phase
+    
+    def compute_residuals(self, X=None, y=None):
+        pred = self.predict(X=X)
+        # if self.pipe["lr"].nboot > 0:
+        #     pred_mean = pred.mean(axis=0)
+        # else:
+        #     pred_mean = pred
+        if y is None:
+            y = self.y
+        residuals = pred - np.broadcast_to(y, pred.shape)
+        return residuals
+    
+    def compute_mse(self, X=None, y=None):
+        residuals = self.compute_residuals(X=X, y=y)
+        mse = np.mean(residuals ** 2, axis=-1)
+        return mse
+    
+    def compute_aic(self, X=None, y=None):
+        mse = self.compute_mse(X=X, y=y)
+        if y is None:
+            y = self.y
+        n = len(y)
+        k = len(self.get_coefs(full=True))  # number of parameters
+        aic = n * np.log(mse) + 2 * k
+        return aic
 
 
 def plot_and_export_label(
-    bvf, label, ax=None, plot_color="k", ylabel="Hb", output_file=None, bins=None
+    bvf, label, ax=None, plot_color="k", ylabel="Hb", output_file=None, bins=None, only_smooth=False
 ):
     if ax is None:
         f, ax = plt.subplots(1)
@@ -520,9 +545,10 @@ def plot_and_export_label(
     t_smooth, pred_mean_smooth, pred_std_smooth, _, _, _ = (
         bvf.compute_mean_binned_prediction_vs_t(label, smooth=True, bins=None)
     )
-    t, pred_mean, pred_std, t_data, y_mean, y_std = (
-        bvf.compute_mean_binned_prediction_vs_t(label, smooth=False, bins=bins)
-    )
+    if not only_smooth:
+        t, pred_mean, pred_std, t_data, y_mean, y_std = (
+            bvf.compute_mean_binned_prediction_vs_t(label, smooth=False, bins=bins)
+        )
 
     if output_file is not None:
         # print(f"Saving at {output_file}...csv")
@@ -565,14 +591,15 @@ def plot_and_export_label(
         color=plot_color,
         alpha=0.2,
     )
-    ax.errorbar(t_data, y_mean, yerr=y_std, marker="o", color="k", ls="")
+    if not only_smooth:
+        ax.errorbar(t_data, y_mean, yerr=y_std, marker="o", color="k", ls="")
 
     ax.set_xlabel(label)
     ax.set_ylabel(f"Mean {ylabel}")
 
 
 def plot_and_export(
-    bvf, labels=None, plot_color="C0", ylabel="Hb [mmol/L]", output_file=None
+    bvf, labels=None, plot_color="C0", ylabel="Hb [mmol/L]", output_file=None, only_smooth=False
 ):
     if labels is None:
         labels = bvf.time_features + bvf.covariate_labels
@@ -592,6 +619,7 @@ def plot_and_export(
             ylabel=ylabel,
             output_file=output_file,
             bins=bins,
+            only_smooth=only_smooth
         )
 
 
