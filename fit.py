@@ -241,9 +241,10 @@ def calculate_zeros(phase, period):
     return out
 
 
-#TODO: add comparison with linear model (without trig features) to see if trig features are significant
-#TODO: add comparison with model with temperature and with daylight instead of month
-#TODO: add year/age to summary output
+# TODO: add comparison with linear model (without trig features) to see if trig features are significant
+# TODO: add comparison with model with temperature and with daylight instead of month
+# TODO: add year/age to summary output
+
 
 class BioVarFitter(object):
     """Object for fitting biological variation of Hb
@@ -292,12 +293,7 @@ class BioVarFitter(object):
         self.ylabel = ylabel
         self.date_label = date_label
         if df is not None:
-            self.X, self.y = create_X_y(
-                df,
-                self.date_label,
-                covariate_labels=self.covariate_labels,
-                ylabel=self.ylabel,
-            )
+            self.X, self.y = self.create_X_y(df)
 
     def create_X_y(self, df):
         return create_X_y(
@@ -338,11 +334,13 @@ class BioVarFitter(object):
             fitted skearn pipeline
         """
         self.pipe["lr"].nboot = bootstraps
-        if X is not None:
-            self.X = X
-        if y is not None:
-            self.y = y
-        return self.pipe.fit(self.X, self.y, lr__sample_weight=sample_weight)
+
+        if X is None:
+            X = self.X
+        if y is None:
+            y = self.y
+        mask = np.isfinite(y)
+        return self.pipe.fit(X[mask], y[mask], lr__sample_weight=sample_weight)
 
     def predict(self, X=None, full=False):
         "Predict Sklearn style"
@@ -484,9 +482,11 @@ class BioVarFitter(object):
             t_data, y_mean = df_gb[self.ylabel].mean().reset_index().values.T
             _, y_std = df_gb[self.ylabel].std().reset_index().values.T
             _, n = df_gb[self.ylabel].count().reset_index().values.T
-            
+
             # y_std = np.where(n>1, y_std / n**0.5, np.nan)
-            y_std = np.divide(y_std, n**0.5, out=np.ones_like(y_std)*np.nan, where=n > 1)
+            y_std = np.divide(
+                y_std, n**0.5, out=np.ones_like(y_std) * np.nan, where=n > 1
+            )
             if bins is not None:
                 t_data = np.array([t.mid for t in t_data], dtype="float")
 
@@ -509,7 +509,7 @@ class BioVarFitter(object):
             period,
         )
         return ampl, phase
-    
+
     def compute_residuals(self, X=None, y=None):
         pred = self.predict(X=X)
         # if self.pipe["lr"].nboot > 0:
@@ -520,12 +520,12 @@ class BioVarFitter(object):
             y = self.y
         residuals = pred - np.broadcast_to(y, pred.shape)
         return residuals
-    
+
     def compute_mse(self, X=None, y=None):
         residuals = self.compute_residuals(X=X, y=y)
-        mse = np.mean(residuals ** 2, axis=-1)
+        mse = np.mean(residuals**2, axis=-1)
         return mse
-    
+
     def compute_aic(self, X=None, y=None):
         mse = self.compute_mse(X=X, y=y)
         if y is None:
@@ -537,7 +537,14 @@ class BioVarFitter(object):
 
 
 def plot_and_export_label(
-    bvf, label, ax=None, plot_color="k", ylabel="Hb", output_file=None, bins=None, only_smooth=False
+    bvf,
+    label,
+    ax=None,
+    plot_color="k",
+    ylabel="Hb",
+    output_file=None,
+    bins=None,
+    only_smooth=False,
 ):
     if ax is None:
         f, ax = plt.subplots(1)
@@ -571,9 +578,11 @@ def plot_and_export_label(
 
         # df_data.to_csv(f"{output_file}_plot_{label}_mean_data_and_pred.csv")
         # df_pred_smooth.to_csv(f"{output_file}_plot_{label}_pred_smooth.csv")
-        with pd.ExcelWriter(f"{output_file}_plot_{label}_data_and_pred_and_smooth.xlsx") as writer:  
-            df_data.to_excel(writer, sheet_name='data_and_pred', index=False)
-            df_pred_smooth.to_excel(writer, sheet_name='pred_smooth', index=False)
+        with pd.ExcelWriter(
+            f"{output_file}_plot_{label}_data_and_pred_and_smooth.xlsx"
+        ) as writer:
+            df_data.to_excel(writer, sheet_name="data_and_pred", index=False)
+            df_pred_smooth.to_excel(writer, sheet_name="pred_smooth", index=False)
 
     ax.plot(t, pred_mean, color=plot_color)
     ax.fill_between(
@@ -599,7 +608,12 @@ def plot_and_export_label(
 
 
 def plot_and_export(
-    bvf, labels=None, plot_color="C0", ylabel="Hb [mmol/L]", output_file=None, only_smooth=False
+    bvf,
+    labels=None,
+    plot_color="C0",
+    ylabel="Hb [mmol/L]",
+    output_file=None,
+    only_smooth=False,
 ):
     if labels is None:
         labels = bvf.time_features + bvf.covariate_labels
@@ -619,7 +633,7 @@ def plot_and_export(
             ylabel=ylabel,
             output_file=output_file,
             bins=bins,
-            only_smooth=only_smooth
+            only_smooth=only_smooth,
         )
 
 
